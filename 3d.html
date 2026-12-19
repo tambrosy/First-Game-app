@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D Tic-Tac-Toe</title>
+<style>
+  body {
+    font-family: system-ui, sans-serif;
+    background: #1e1e2e;
+    color: #f0f0f0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 12px;
+    user-select: none;
+  }
+  h1 { margin: 0 0 6px; }
+  .hint { color: #a6adc8; font-size: 0.9rem; margin-bottom: 8px; }
+  #status { font-size: 1.2rem; height: 1.5em; margin-bottom: 4px; }
+
+  #main { display: flex; gap: 32px; align-items: center; flex-wrap: wrap; justify-content: center; }
+
+  /* ---------- 3D cube ---------- */
+  #scene {
+    width: 420px;
+    height: 460px;
+    perspective: 1100px;
+    cursor: grab;
+    touch-action: none;
+  }
+  #scene.dragging { cursor: grabbing; }
+  #cube {
+    position: relative;
+    width: 0; height: 0;
+    left: 50%; top: 50%;
+    transform-style: preserve-3d;
+  }
+  .layer {
+    position: absolute;
+    width: 240px; height: 240px;
+    left: -120px; top: -120px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    padding: 4px;
+    box-sizing: border-box;
+    background: rgba(137, 180, 250, 0.08);
+    border: 1px solid rgba(137, 180, 250, 0.35);
+    border-radius: 6px;
+  }
+  .cell3d {
+    background: rgba(69, 71, 90, 0.75);
+    border-radius: 4px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 2.2rem; font-weight: bold;
+    cursor: pointer;
+  }
+  .cell3d:hover { background: rgba(249, 226, 175, 0.6); }
+  .cell3d.x { background: rgba(137, 180, 250, 0.85); color: #1e1e2e; }
+  .cell3d.o { background: rgba(243, 139, 168, 0.85); color: #1e1e2e; }
+  .cell3d.win { background: #a6e3a1; color: #1e1e2e; }
+  .cell3d.last { outline: 3px solid #f9e2af; }
+
+  /* ---------- flat layer map ---------- */
+  #layers { display: flex; flex-direction: column; gap: 10px; }
+  .mini-label { font-size: 0.8rem; color: #a6adc8; margin-bottom: 2px; }
+  .mini {
+    display: grid;
+    grid-template-columns: repeat(4, 26px);
+    gap: 3px;
+  }
+  .mini button {
+    width: 26px; height: 26px;
+    border: none; border-radius: 4px;
+    background: #313244; color: #1e1e2e;
+    font-weight: bold; font-size: 0.85rem;
+    cursor: pointer; padding: 0;
+  }
+  .mini button:hover:enabled { background: #585b70; }
+  .mini button.x { background: #89b4fa; }
+  .mini button.o { background: #f38ba8; }
+  .mini button.win { background: #a6e3a1; }
+  .mini button.last { outline: 2px solid #f9e2af; }
+
+  #controls { margin-top: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  button.action {
+    padding: 10px 20px; font-size: 1rem;
+    border: none; border-radius: 8px;
+    background: #89b4fa; color: #1e1e2e; cursor: pointer;
+  }
+  select { margin-left: 4px; padding: 4px; border-radius: 6px; }
+  #score { margin-top: 12px; }
+  a { color: #89b4fa; }
+</style>
+</head>
+<body>
+  <h1>3D Tic-Tac-Toe</h1>
+  <div class="hint">Get 4 in a row in any direction, including straight down through the layers or diagonally across the cube.<br>
+    Drag the cube to rotate it. Click a square on the cube or on the layer maps.</div>
+  <div id="status">Your turn (X)</div>
+
+  <div id="main">
+    <div id="scene"><div id="cube"></div></div>
+    <div id="layers"></div>
+  </div>
+
+  <div id="controls">
+    <label><input type="checkbox" id="vsComputer" checked> Play vs computer</label>
+    <label>Difficulty
+      <select id="difficulty">
+        <option value="easy">Easy</option>
+        <option value="medium" selected>Medium</option>
+        <option value="hard">Hard</option>
+      </select>
+    </label>
+    <button class="action" id="reset">New game</button>
+  </div>
+  <div id="score">X: 0 &nbsp; O: 0 &nbsp; Draws: 0</div>
+  <p><a href="index.html">Back to classic 3×3</a></p>
+
+<script>
+  const N = 4;                 // board is N × N × N
+  const SIZE = N * N * N;      // 64 squares
+  const idx = (x, y, z) => z * N * N + y * N + x;   // z = layer (0 = top)
+
+  // ---------- Every winning line (76 of them for 4×4×4) ----------
+  const LINES = [];
+  const directions = [];
+  for (let dx = -1; dx <= 1; dx++)
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dz = -1; dz <= 1; dz++) {
+        // Keep only one of each pair of opposite directions
+        const first = dz !== 0 ? dz : dy !== 0 ? dy : dx;
+        if (first > 0) directions.push([dx, dy, dz]);
+      }
+  for (const [dx, dy, dz] of directions)
+    for (let x = 0; x < N; x++)
+      for (let y = 0; y < N; y++)
+        for (let z = 0; z < N; z++) {
+          const ex = x + dx * (N - 1), ey = y + dy * (N - 1), ez = z + dz * (N - 1);
+          if (ex < 0 || ex >= N || ey < 0 || ey >= N || ez < 0 || ez >= N) continue;
+          // Only start a line at its true beginning (one step back is off the board)
+          const px = x - dx, py = y - dy, pz = z - dz;
+          if (px >= 0 && px < N && py >= 0 && py < N && pz >= 0 && pz < N) continue;
+          const line = [];
+          for (let k = 0; k < N; k++) line.push(idx(x + dx * k, y + dy * k, z + dz * k));
+          LINES.push(line);
+        }
+  // Which lines pass through each square
+  const LINES_THROUGH = Array.from({ length: SIZE }, () => []);
+  LINES.forEach(line => line.forEach(i => LINES_THROUGH[i].push(line)));
+
+  // ---------- Game state ----------
+  let cells = Array(SIZE).fill(null);
+  let current = 'X';
+  let gameOver = false;
+  let lastMove = -1;
+  const score = { X: 0, O: 0, draws: 0 };
+
+  const statusEl = document.getElementById('status');
+  const scoreEl = document.getElementById('score');
+  const vsComputer = document.getElementById('vsComputer');
+  const difficulty = document.getElementById('difficulty');
+  const cubeEl = document.getElementById('cube');
+  const sceneEl = document.getElementById('scene');
+  const layersEl = document.getElementById('layers');
+
+  // ---------- Build the 3D cube and the flat layer maps ----------
+  const LAYER_GAP = 95;
+  const cubeCells = [], miniCells = [];
+  for (let z = 0; z < N; z++) {
+    const layer = document.createElement('div');
+    layer.className = 'layer';
+    // Lay each 4×4 grid flat, stacked top to bottom
+    layer.style.transform = `translateY(${(z - (N - 1) / 2) * LAYER_GAP}px) rotateX(90deg)`;
+    cubeEl.appendChild(layer);
+
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `<div class="mini-label">Layer ${z + 1}${z === 0 ? ' (top)' : z === N - 1 ? ' (bottom)' : ''}</div>`;
+    const mini = document.createElement('div');
+    mini.className = 'mini';
+    wrap.appendChild(mini);
+    layersEl.appendChild(wrap);
+
+    for (let y = 0; y < N; y++)
+      for (let x = 0; x < N; x++) {
+        const i = idx(x, y, z);
+        const c = document.createElement('div');
+        c.className = 'cell3d';
+        c.addEventListener('click', () => { if (!dragged) play(i); });
+        layer.appendChild(c);
+        cubeCells[i] = c;
+
+        const b = document.createElement('button');
+        b.addEventListener('click', () => play(i));
+        mini.appendChild(b);
+        miniCells[i] = b;
+      }
+  }
+
+  // ---------- Drag to rotate ----------
+  let rotX = -35, rotY = 30;          // starting camera angle (degrees)
+  let dragging = false, dragged = false, startX = 0, startY = 0;
+  function applyRotation() {
+    cubeEl.style.transform = `rotateX(${rotX}deg) rotateY(${rotY}deg)`;
+  }
+  sceneEl.addEventListener('pointerdown', e => {
+    dragging = true; dragged = false;
+    startX = e.clientX; startY = e.clientY;
+  });
+  window.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const dx = e.clientX - startX, dy = e.clientY - startY;
+    if (!dragged && Math.hypot(dx, dy) < 5) return;   // tiny moves still count as clicks
+    dragged = true;
+    sceneEl.classList.add('dragging');
+    rotY += dx * 0.5;
+    rotX = Math.max(-89, Math.min(89, rotX - dy * 0.5));
+    startX = e.clientX; startY = e.clientY;
+    applyRotation();
+  });
+  window.addEventListener('pointerup', () => {
+    dragging = false;
+    sceneEl.classList.remove('dragging');
+    setTimeout(() => { dragged = false; }, 0);   // let the click handler see it first
+  });
+  applyRotation();
+
+  // ---------- Rules ----------
+  function findWinner(board) {
+    for (const line of LINES) {
+      const p = board[line[0]];
+      if (p && line.every(i => board[i] === p)) return { player: p, line };
+    }
+    return null;
+  }
+
+  function play(i) {
+    if (gameOver || cells[i]) return;
+    if (vsComputer.checked && current === 'O') return;   // wait for the computer
+    move(i);
+    if (!gameOver && vsComputer.checked) setTimeout(computerMove, 350);
+  }
+
+  function move(i) {
+    cells[i] = current;
+    lastMove = i;
+    const result = findWinner(cells);
+    if (result) {
+      gameOver = true;
+      score[result.player]++;
+      statusEl.textContent = `${result.player} wins!`;
+      render(result.line);
+      return;
+    }
+    if (cells.every(Boolean)) {
+      gameOver = true;
+      score.draws++;
+      statusEl.textContent = "It's a draw!";
+      render();
+      return;
+    }
+    current = current === 'X' ? 'O' : 'X';
+    statusEl.textContent = vsComputer.checked
+      ? (current === 'X' ? 'Your turn (X)' : 'Computer is thinking...')
+      : `${current}'s turn`;
+    render();
+  }
+
+  // ---------- Computer player ----------
+  // The board is too big to search every possible game like the 3×3 version,
+  // so the computer scores each empty square by the lines running through it.
+  const SMART_CHANCE = { easy: 0.3, medium: 0.75, hard: 1 };
+
+  function scoreSquare(i) {
+    let s = 0;
+    for (const line of LINES_THROUGH[i]) {
+      let mine = 0, theirs = 0;
+      for (const j of line) {
+        if (cells[j] === 'O') mine++;
+        else if (cells[j] === 'X') theirs++;
+      }
+      if (mine && theirs) continue;          // dead line: nobody can win it
+      if (mine === 3) s += 100000;           // win now
+      else if (theirs === 3) s += 10000;     // block their win
+      else if (mine === 2) s += 120;         // build toward a win (two of these = a fork)
+      else if (theirs === 2) s += 100;       // stop them building
+      else if (mine === 1) s += 6;
+      else if (theirs === 1) s += 5;
+      else s += 1;                           // empty line: some value
+    }
+    return s;
+  }
+
+  function computerMove() {
+    const empty = cells.map((v, i) => v ? null : i).filter(i => i !== null);
+    if (Math.random() >= SMART_CHANCE[difficulty.value]) {
+      // Still never miss an instant win or a must-block, even on easier levels
+      const urgent = empty.filter(i => scoreSquare(i) >= 10000);
+      const pool = urgent.length && difficulty.value !== 'easy' ? urgent : empty;
+      move(pool[Math.floor(Math.random() * pool.length)]);
+      return;
+    }
+    let best = -1, bestMoves = [];
+    for (const i of empty) {
+      const s = scoreSquare(i);
+      if (s > best) { best = s; bestMoves = [i]; }
+      else if (s === best) bestMoves.push(i);
+    }
+    move(bestMoves[Math.floor(Math.random() * bestMoves.length)]);
+  }
+
+  // ---------- Drawing ----------
+  function render(winLine = []) {
+    for (let i = 0; i < SIZE; i++) {
+      const p = cells[i];
+      const cls = (p ? ' ' + p.toLowerCase() : '')
+        + (winLine.includes(i) ? ' win' : '')
+        + (i === lastMove && !winLine.length ? ' last' : '');
+      cubeCells[i].className = 'cell3d' + cls;
+      cubeCells[i].textContent = p || '';
+      miniCells[i].className = cls.trim();
+      miniCells[i].textContent = p || '';
+      miniCells[i].disabled = gameOver || !!p;
+    }
+    scoreEl.innerHTML = `X: ${score.X} &nbsp; O: ${score.O} &nbsp; Draws: ${score.draws}`;
+  }
+
+  function reset() {
+    cells = Array(SIZE).fill(null);
+    current = 'X';
+    gameOver = false;
+    lastMove = -1;
+    statusEl.textContent = vsComputer.checked ? 'Your turn (X)' : "X's turn";
+    render();
+  }
+
+  document.getElementById('reset').addEventListener('click', reset);
+  vsComputer.addEventListener('change', () => {
+    difficulty.disabled = !vsComputer.checked;
+    reset();
+  });
+  difficulty.addEventListener('change', reset);
+  render();
+</script>
+</body>
+</html>

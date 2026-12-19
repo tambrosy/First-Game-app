@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tic-Tac-Toe</title>
+<style>
+  body {
+    font-family: system-ui, sans-serif;
+    background: #1e1e2e;
+    color: #f0f0f0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 40px;
+    margin: 0;
+  }
+  h1 { margin-bottom: 8px; }
+  #status { font-size: 1.2rem; height: 1.5em; margin-bottom: 16px; }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(3, 100px);
+    gap: 8px;
+  }
+  .cell {
+    width: 100px;
+    height: 100px;
+    background: #313244;
+    border: none;
+    border-radius: 10px;
+    font-size: 3rem;
+    font-weight: bold;
+    color: #f0f0f0;
+    cursor: pointer;
+  }
+  .cell:hover:enabled { background: #45475a; }
+  .cell.x { color: #89b4fa; }
+  .cell.o { color: #f38ba8; }
+  .cell.win { background: #a6e3a1; color: #1e1e2e; }
+  #controls { margin-top: 20px; display: flex; gap: 12px; align-items: center; }
+  button.action {
+    padding: 10px 20px;
+    font-size: 1rem;
+    border: none;
+    border-radius: 8px;
+    background: #89b4fa;
+    color: #1e1e2e;
+    cursor: pointer;
+  }
+  #score { margin-top: 16px; }
+  select { margin-left: 4px; padding: 4px; border-radius: 6px; }
+</style>
+</head>
+<body>
+  <h1>Tic-Tac-Toe</h1>
+  <div id="status">Your turn (X)</div>
+  <div id="board"></div>
+  <div id="controls">
+    <label><input type="checkbox" id="vsComputer" checked> Play vs computer</label>
+    <label>Difficulty
+      <select id="difficulty">
+        <option value="easy">Easy</option>
+        <option value="medium" selected>Medium</option>
+        <option value="hard">Hard</option>
+      </select>
+    </label>
+    <button class="action" id="reset">New game</button>
+  </div>
+  <div id="score">X: 0 &nbsp; O: 0 &nbsp; Draws: 0</div>
+
+<script>
+  const LINES = [
+    [0,1,2],[3,4,5],[6,7,8],   // rows
+    [0,3,6],[1,4,7],[2,5,8],   // columns
+    [0,4,8],[2,4,6]            // diagonals
+  ];
+
+  let cells = Array(9).fill(null);
+  let current = 'X';
+  let gameOver = false;
+  const score = { X: 0, O: 0, draws: 0 };
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const scoreEl = document.getElementById('score');
+  const vsComputer = document.getElementById('vsComputer');
+  const difficulty = document.getElementById('difficulty');
+
+  // Build the 9 squares
+  for (let i = 0; i < 9; i++) {
+    const btn = document.createElement('button');
+    btn.className = 'cell';
+    btn.addEventListener('click', () => play(i));
+    boardEl.appendChild(btn);
+  }
+
+  function findWinner(board) {
+    for (const line of LINES) {
+      const [a, b, c] = line;
+      if (board[a] && board[a] === board[b] && board[a] === board[c]) {
+        return { player: board[a], line };
+      }
+    }
+    return null;
+  }
+
+  function play(i) {
+    if (gameOver || cells[i]) return;
+    if (vsComputer.checked && current === 'O') return; // wait for computer
+    move(i);
+    if (!gameOver && vsComputer.checked) {
+      setTimeout(computerMove, 400);
+    }
+  }
+
+  function move(i) {
+    cells[i] = current;
+    const result = findWinner(cells);
+    if (result) {
+      gameOver = true;
+      score[result.player]++;
+      statusEl.textContent = `${result.player} wins!`;
+      render(result.line);
+      return;
+    }
+    if (cells.every(Boolean)) {
+      gameOver = true;
+      score.draws++;
+      statusEl.textContent = "It's a draw!";
+      render();
+      return;
+    }
+    current = current === 'X' ? 'O' : 'X';
+    statusEl.textContent = vsComputer.checked
+      ? (current === 'X' ? 'Your turn (X)' : 'Computer is thinking...')
+      : `${current}'s turn`;
+    render();
+  }
+
+  // Smart computer: minimax looks ahead through every possible game.
+  // It scores a board +10 if O (computer) wins, -10 if X wins, 0 for a draw.
+  // Subtracting/adding depth makes it prefer faster wins and slower losses.
+  function minimax(board, isComputerTurn, depth) {
+    const result = findWinner(board);
+    if (result) return result.player === 'O' ? 10 - depth : depth - 10;
+    if (board.every(Boolean)) return 0;
+
+    let best = isComputerTurn ? -Infinity : Infinity;
+    for (let i = 0; i < 9; i++) {
+      if (board[i]) continue;
+      board[i] = isComputerTurn ? 'O' : 'X';      // try the move
+      const score = minimax(board, !isComputerTurn, depth + 1);
+      board[i] = null;                            // undo it
+      best = isComputerTurn ? Math.max(best, score) : Math.min(best, score);
+    }
+    return best;
+  }
+
+  // How often the computer plays its best move; otherwise it picks a random square.
+  const SMART_CHANCE = { easy: 0.2, medium: 0.7, hard: 1 };
+
+  function computerMove() {
+    const level = difficulty.value;
+    if (Math.random() >= SMART_CHANCE[level]) {
+      const empty = cells.map((v, i) => v ? null : i).filter(i => i !== null);
+      move(empty[Math.floor(Math.random() * empty.length)]);
+      return;
+    }
+    let bestScore = -Infinity;
+    let bestMoves = [];
+    for (let i = 0; i < 9; i++) {
+      if (cells[i]) continue;
+      cells[i] = 'O';
+      const score = minimax(cells, false, 1);
+      cells[i] = null;
+      if (score > bestScore) { bestScore = score; bestMoves = [i]; }
+      else if (score === bestScore) bestMoves.push(i);
+    }
+    // Pick randomly among equally good moves so games don't all look the same.
+    move(bestMoves[Math.floor(Math.random() * bestMoves.length)]);
+  }
+
+  function render(winLine = []) {
+    [...boardEl.children].forEach((btn, i) => {
+      btn.textContent = cells[i] || '';
+      btn.className = 'cell' + (cells[i] ? ' ' + cells[i].toLowerCase() : '')
+        + (winLine.includes(i) ? ' win' : '');
+      btn.disabled = gameOver || !!cells[i];
+    });
+    scoreEl.innerHTML = `X: ${score.X} &nbsp; O: ${score.O} &nbsp; Draws: ${score.draws}`;
+  }
+
+  function reset() {
+    cells = Array(9).fill(null);
+    current = 'X';
+    gameOver = false;
+    statusEl.textContent = vsComputer.checked ? 'Your turn (X)' : "X's turn";
+    render();
+  }
+
+  document.getElementById('reset').addEventListener('click', reset);
+  vsComputer.addEventListener('change', () => {
+    difficulty.disabled = !vsComputer.checked;
+    reset();
+  });
+  difficulty.addEventListener('change', reset);
+  render();
+</script>
+</body>
+</html>
